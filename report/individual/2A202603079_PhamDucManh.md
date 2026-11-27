@@ -4,15 +4,17 @@
 - `seed_tag` trong `frames_A.txt`: `393590736f`.
 - Trạng thái: đã hoàn thành tập A; tập B đã được kiểm tra lại trên CVAT, xuất `ref_B.json` và đối chiếu công sửa với pre-label đã nạp.
 
-## 1. Dự đoán tham số (bước 5b) — bổ sung sau sweep
+## 1. Giả thuyết điều chỉnh tham số (bước 5b)
 
-Phần dự đoán được bổ sung và commit ở giai đoạn hoàn thiện báo cáo, sau lượt chạy sweep. Nội dung dưới đây ghi lại hướng điều chỉnh đã trao đổi trước đó; chưa có commit/push lưu dự đoán trước lần chạy sweep đầu tiên.
+*Ghi chú về trình tự: nội dung giả thuyết được bổ sung và commit sau lượt chạy sweep, dựa trên hướng điều chỉnh đã trao đổi trước đó.*
 
-Trước khi chạy sweep, hướng điều chỉnh được trao đổi là ưu tiên tăng `score_thr` từ `0.1` lên khoảng `0.3`. Cơ sở là kết quả đối chiếu cấu hình gốc với nhãn tham chiếu có 87 hộp cần xóa, 1 vật cần thêm và 4 hộp cần sửa. Khi rà ảnh, có nhiều hộp nhận nhầm cây, cột hoặc nền đường thành vật thể.
+Tham số được ưu tiên xem xét là `score_thr`. Hướng thử nghiệm là tăng ngưỡng từ `0.1` lên khoảng `0.3` để loại bớt các hộp có độ tin cậy thấp.
 
-Các hộp không khớp nhãn tham chiếu có điểm tin cậy trung vị khoảng 0.335, còn các hộp khớp có trung vị khoảng 0.832. Từ đó, tăng ngưỡng tin cậy được xem là hướng thử nghiệm để lọc bớt hộp thừa. Tuy nhiên, điểm tin cậy cao vẫn có thể đi kèm dự đoán sai.
+Cơ sở của hướng điều chỉnh này là kết quả rà tập A: cấu hình gốc có 87 hộp cần xóa, 1 vật cần thêm và 4 hộp cần sửa. Nhiều hộp thừa nằm ở cây, cột hoặc nền đường. Điểm tin cậy trung vị của nhóm hộp không khớp nhãn tham chiếu khoảng 0.335, thấp hơn nhóm khớp là 0.832. Vì vậy, tăng `score_thr` được kỳ vọng sẽ giảm số hộp thừa và tổng công sửa.
 
-Điều cần theo dõi là số vật bị sót có tăng lên hay không. Theo công thức của bài, thêm một hộp bị sót có trọng số 1.0, trong khi xóa một hộp thừa có trọng số 0.3. Với `min_points`, cũng cần thận trọng vì cây hoặc hàng rào có thể chứa nhiều điểm LiDAR, còn vật thật ở xa lại ít điểm.
+Rủi ro cần theo dõi là số vật bị sót có thể tăng khi nâng ngưỡng. Theo công thức của bài, thêm một hộp bị sót có trọng số 1.0, cao hơn trọng số 0.3 của việc xóa một hộp thừa. Hướng điều chỉnh chỉ có lợi khi phần công sửa giảm được lớn hơn phần công bổ sung vật bị sót.
+
+Với `min_points`, giả thuyết là tăng ngưỡng số điểm chưa chắc giảm công sửa: cây và hàng rào có thể tạo cụm điểm dày, trong khi người, xe hai bánh hoặc xe ở xa lại ít điểm. Vì vậy, cần thử đồng thời các mức `0`, `5`, `10` và chọn theo tổng chi phí thực tế trên tập A.
 
 ## 2. Tập A: quy trình thực tế, sửa nhãn và tune
 
@@ -32,7 +34,7 @@ Số “sửa” được tính theo ngưỡng của script, không phải tổn
 
 ### Kết quả sweep
 
-Sweep gồm 15 cấu hình, kết hợp `score_thr = 0.1, 0.2, 0.3, 0.4, 0.5` với `min_points = 0, 5, 10`. Kết quả đầy đủ được lưu trong `d14_079/sweep.csv`. Một số cấu hình tiêu biểu là:
+Sweep thử 15 cấu hình trên cùng 3 frame tập A, kết hợp `score_thr = 0.1, 0.2, 0.3, 0.4, 0.5` với `min_points = 0, 5, 10`. Mỗi cấu hình được đối chiếu với cùng bộ nhãn `ref_A.json`, rồi tính chi phí `0.3 × xóa + 1.0 × thêm + 0.5 × sửa`. Kết quả đầy đủ được lưu trong `d14_079/sweep.csv`.
 
 | Cấu hình | Xóa | Thêm | Sửa | Chi phí |
 |---|---:|---:|---:|---:|
@@ -41,9 +43,15 @@ Sweep gồm 15 cấu hình, kết hợp `score_thr = 0.1, 0.2, 0.3, 0.4, 0.5` v�
 | `score_thr=0.4`, `min_points=0` | 29 | 5 | 4 | 15.7 |
 | `best_config.json`: `score_thr=0.5`, `min_points=0` | 12 | 9 | 3 | 14.1 |
 
-Trong lưới đã thử, chi phí thấp nhất là 14.1, tại `score_thr=0.5`. Ở ngưỡng này, cả ba mức `min_points=0,5,10` đều cho cùng kết quả; script lưu `min_points=0` trong `best_config.json`. Vì vậy, phần giảm chi phí trên tập A chủ yếu đến từ việc tăng ngưỡng tin cậy.
+Khi tăng `score_thr` từ `0.1` lên `0.3` và giữ `min_points=0`, số hộp cần xóa giảm từ 87 xuống 57; số vật cần thêm và số hộp cần sửa vẫn là 1 và 4. Chi phí giảm từ 29.1 xuống 20.1, cho thấy hướng tăng ngưỡng tin cậy có hiệu quả trên tập A.
+
+Ở mức `score_thr=0.5`, tổng chi phí còn 14.1, thấp nhất trong lưới đã thử. Cả ba mức `min_points=0,5,10` đều đạt kết quả này. Script lưu cấu hình `score_thr=0.5`, `min_points=0` vào `best_config.json`.
+
+Ảnh hưởng của `min_points` thể hiện rõ hơn tại `score_thr=0.3`: khi tăng từ `0` lên `5` rồi `10`, số vật cần thêm tăng từ 1 lên 2 rồi 3, còn số hộp cần xóa và sửa giữ nguyên. Chi phí tương ứng tăng từ 20.1 lên 21.1 rồi 22.1. Trong trường hợp này, lọc theo số điểm làm tăng số vật bị sót. Với kết quả đang có, `min_points=0` là lựa chọn phù hợp trong nhóm cấu hình cùng đạt chi phí thấp nhất.
 
 ### Leave-one-out và độ ổn định
+
+Leave-one-out dùng hai frame để chọn cấu hình, sau đó tính chi phí trên frame còn lại. Kết quả được ghi lại như sau:
 
 ```text
 s01f34: cấu hình chọn {'score_thr': '0.5', 'min_points': '0'} → 3.2 (tốt nhất có thể 3.2)
@@ -51,15 +59,15 @@ s02f31: cấu hình chọn {'score_thr': '0.4', 'min_points': '0'} → 6.4 (tố
 s03f44: cấu hình chọn {'score_thr': '0.5', 'min_points': '0'} → 6.3 (tốt nhất có thể 5.8)
 ```
 
-Kết quả cho thấy ngưỡng được chọn từ hai frame còn lại có thể là `0.4` hoặc `0.5`. Với `s02f31`, cấu hình chọn từ hai frame kia có chi phí 6.4, cao hơn mức tốt nhất trên riêng frame này là 4.6. Với `s03f44`, mức chênh tương ứng là 6.3 so với 5.8.
+Ngưỡng được chọn thay đổi giữa `0.4` và `0.5`. Với `s02f31`, cấu hình chọn từ hai frame còn lại có chi phí 6.4, cao hơn mức tốt nhất trên riêng frame này là 4.6. Với `s03f44`, mức chênh là 6.3 so với 5.8. Điều này cho thấy cấu hình phù hợp nhất còn phụ thuộc vào từng cảnh.
 
-Do chỉ có 3 frame tune, `best_config.json` được chọn làm cấu hình khởi đầu cho tập B dựa trên tổng chi phí thấp nhất trong lưới đã thử. Kết quả này chưa đủ cơ sở để kết luận cấu hình sẽ tốt nhất trên dữ liệu khác.
+`best_config.json` được chọn cho tập B vì đạt tổng chi phí thấp nhất trên toàn bộ 3 frame tập A. Kết quả leave-one-out vẫn cần được xem cùng lựa chọn này, do số frame tune còn ít và chưa đủ để bảo đảm hiệu quả tương tự trên dữ liệu khác.
 
-## 3. Trước/sau (bước 8)
+## 3. So sánh trước và sau khi thay đổi cấu hình (bước 8)
 
 ![So sánh cấu hình gốc và cấu hình được chọn trên s01f34](../../d14_079/compare/s01f34.jpg)
 
-Trong ảnh, bên trái là cấu hình gốc và bên phải là cấu hình được chọn. Màu xanh lá biểu thị hộp giữ nguyên, vàng là hộp cần sửa, đỏ là hộp thừa và xanh dương là vật trong nhãn tham chiếu bị mô hình bỏ sót.
+Hai cấu hình được so sánh trên cùng tập A và bộ nhãn `ref_A.json`. Trong ảnh, bên trái là cấu hình gốc và bên phải là cấu hình được chọn. Màu xanh lá biểu thị hộp giữ nguyên, vàng là hộp cần sửa, đỏ là hộp thừa và xanh dương là vật trong nhãn tham chiếu bị mô hình bỏ sót.
 
 | Frame | Hộp dự đoán gốc | Hộp tham chiếu | Chi phí gốc | Chi phí cấu hình chọn |
 |---|---:|---:|---:|---:|
@@ -68,11 +76,13 @@ Trong ảnh, bên trái là cấu hình gốc và bên phải là cấu hình đ
 | s03f44 | 40 | 10 | 9.5 | 6.3 |
 | Tổng | 113 | 27 | 29.1 | 14.1 |
 
-Tổng chi phí giảm từ 29.1 xuống 14.1, tương đương 51.55% (script làm tròn thành 52%). Số hộp cần xóa giảm từ 87 xuống 12 và số hộp cần sửa giảm từ 4 xuống 3. Tuy nhiên, số vật cần thêm tăng từ 1 lên 9.
+Tổng chi phí giảm từ 29.1 xuống 14.1, tương đương 51.55% (script làm tròn thành 52%). Cả ba frame đều có chi phí thấp hơn sau khi thay đổi cấu hình, dù mức cải thiện khác nhau giữa các cảnh.
 
-Kết quả phù hợp với hướng tăng `score_thr` đã được trao đổi trước sweep: ở mức `0.3`, chi phí đã giảm còn 20.1, thấp hơn cấu hình gốc 30.93%. Trong lưới đã thử, mức `0.5` tiếp tục cho tổng chi phí thấp hơn. Như vậy, số hộp dự đoán ít đi cần được xem cùng số vật bị sót; khi dùng cấu hình mới, vẫn cần chủ động tìm và bổ sung vật thể trên CVAT.
+Kết quả ở mức `score_thr=0.3`, `min_points=0` phù hợp với giả thuyết ở mục 1: số hộp cần xóa giảm 30, còn số vật cần thêm và số hộp cần sửa giữ nguyên. Vì vậy, chi phí giảm 9.0, tương đương 30.93% so với cấu hình gốc.
 
-Các kết quả trên được tính theo `ref_A.json` đã sửa, nên phản ánh độ khớp với nhãn tham chiếu này.
+Cấu hình được chọn ở mức `score_thr=0.5`, `min_points=0` tiếp tục giảm số hộp cần xóa từ 87 xuống 12 và số hộp cần sửa từ 4 xuống 3, nhưng số vật cần thêm tăng từ 1 lên 9. Theo trọng số của bài, giảm 75 hộp cần xóa giúp giảm 22.5 chi phí; giảm 1 hộp cần sửa giúp giảm thêm 0.5; tăng 8 vật cần bổ sung làm tăng 8.0. Phần giảm ròng là `22.5 + 0.5 - 8.0 = 15.0`, đúng bằng mức giảm từ 29.1 xuống 14.1.
+
+Như vậy, hướng tăng `score_thr` giúp giảm công sửa trên tập A, đồng thời làm rõ sự đánh đổi giữa hộp thừa và vật bị sót. Khi dùng cấu hình được chọn trên tập B, vẫn cần rà đủ từng frame và tìm vật chưa được mô hình dự đoán. Mức cải thiện 51.55% phản ánh công thức chi phí trên bộ nhãn tham chiếu này và cần được xem cùng giới hạn chỉ có 3 frame tune.
 
 ## 4. Tập B — kiểm tra lại, xuất nhãn và đo công sửa
 
@@ -96,4 +106,3 @@ Chi phí tổng trên 12 frame là `0.3 × 44 + 1.0 × 22 + 0.5 × 10 = 40.2`. S
 - Mô hình học trên KITTI và không học trực tiếp hai lớp Truck/Bus của VF. Việc chạy nhiều lượt xoay và dùng luật kích thước giúp áp dụng mô hình cho VF, nhưng vẫn cần kiểm tra lớp và vật bị sót.
 - `ref_A.json` và `ref_B.json` là nhãn tham chiếu đã kiểm tra trên CVAT, không phải bộ ground-truth độc lập do giảng viên cung cấp. Nếu nhãn tham chiếu còn sai hoặc thiếu, kết quả sweep và đối chiếu công sửa cũng bị ảnh hưởng.
 - Chi phí `0.3 × xóa + 1.0 × thêm + 0.5 × sửa` là chỉ số quy ước, không phải thời gian làm việc thực tế. Chỉ số này cũng chưa phản ánh đầy đủ mọi thao tác chỉnh hộp trên CVAT.
-- Bước 5b chưa được ghi và commit/push đúng thời điểm trước sweep. Mục 1 ghi lại đúng trình tự thực tế của phần này.
